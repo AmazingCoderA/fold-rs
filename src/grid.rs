@@ -34,22 +34,14 @@ fn delphi_round(v: f64) -> f32 {
     v.trunc() as i64 as f32
 }
 
-/// Внутренняя форма `0x466250` с уже вычисленными `cos(theta)`/`sin(theta)`.
-/// В сетке 301×150 (и особенно 1000×500) тригонометрия для каждой ячейки
-/// недопустимо дорога, поэтому `sample_grid` считает её один раз.
+/// Вторая половина `0x466250` после поворота точки. Вынесена отдельно, чтобы
+/// сетка могла один раз посчитать `Round(ct*x)`, `Round(st*x)`, `Round(st*y)`
+/// и `Round(ct*y)`, а не делать четыре умножения и усечения на каждую ячейку.
 #[inline]
-fn horizon_depth_ctst(x: f32, y: f32, ct: f64, st: f64) -> f32 {
-    // 0x466260..0x4662D0 — поворот точки.
-    let xr = delphi_round(ct * f64::from(x)) - delphi_round(st * f64::from(y));
-    let yr = delphi_round(st * f64::from(x)) + delphi_round(ct * f64::from(y));
-
-    // 0x4662D1..0x466358 — поворот центра (8000, 4000) из 0x46AE48/0x46AE4C.
-    let xc = delphi_round(ct * MAP_WIDTH_M) - delphi_round(st * MAP_HEIGHT_M);
-    let yc = delphi_round(st * MAP_WIDTH_M) + delphi_round(ct * MAP_HEIGHT_M);
-
+fn horizon_from_rotated(xr: f32, yr: f32, xc_half: f32, yc_half: f32) -> f32 {
     // 0x46635C..0x46637A — центрирование: делить на 2.0 (0x4663E4).
-    let dx = xr - xc / 2.0f32;
-    let dy = yr - yc / 2.0f32;
+    let dx = xr - xc_half;
+    let dy = yr - yc_half;
 
     // 0x46637C..0x46639A: 0.4*dx² + 0.6*dy², abs, sqrt (0x4663E8/0x4663F4).
     let d = (0.4f64 * f64::from(dx) * f64::from(dx) + 0.6f64 * f64::from(dy) * f64::from(dy))
@@ -62,6 +54,22 @@ fn horizon_depth_ctst(x: f32, y: f32, ct: f64, st: f64) -> f32 {
 
     // 0x4663C3..0x4663D2: 250*q + 2000 (0x466414 / 0x466418).
     250.0f32 * q + 2000.0f32
+}
+
+/// Внутренняя форма `0x466250` с уже вычисленными `cos(theta)`/`sin(theta)`.
+/// Используется точечными вызовами (`horizon_depth`, разрез); сетка идёт через
+/// `sample_grid`, где поворот вынесен из внутреннего цикла.
+#[inline]
+fn horizon_depth_ctst(x: f32, y: f32, ct: f64, st: f64) -> f32 {
+    // 0x466260..0x4662D0 — поворот точки.
+    let xr = delphi_round(ct * f64::from(x)) - delphi_round(st * f64::from(y));
+    let yr = delphi_round(st * f64::from(x)) + delphi_round(ct * f64::from(y));
+
+    // 0x4662D1..0x466358 — поворот центра (8000, 4000) из 0x46AE48/0x46AE4C.
+    let xc = delphi_round(ct * MAP_WIDTH_M) - delphi_round(st * MAP_HEIGHT_M);
+    let yc = delphi_round(st * MAP_WIDTH_M) + delphi_round(ct * MAP_HEIGHT_M);
+
+    horizon_from_rotated(xr, yr, xc / 2.0f32, yc / 2.0f32)
 }
 
 /// Точный аналог `0x466250` для одной точки.
@@ -142,21 +150,56 @@ pub const SECTION_PAD_MAX: f64 = 0.084;
 /// Число полос палитрыoriginal: `0x46641C` сравнивает с `span/21`.
 pub const MAP_BANDS: usize = 21;
 
-/// «Классика» — точная палитра `0x46641C`. Вынесена в ядро, чтобы GUI и
-/// Android использовали одну и ту же формулу без дублирования.
-const CLASSIC_STOPS: [(f32, [u8; 3]); 5] = [
-    (0.00, [65, 65, 205]),
-    (0.25, [65, 205, 205]),
-    (0.50, [65, 205, 65]),
-    (0.75, [205, 205, 65]),
-    (1.00, [205, 65, 65]),
+/// Число палитр карты. Первая — точная из `0x46641C`; остальные — те же,
+/// что в desktop GUI, чтобы Android не жил с одной «Классикой».
+pub const MAP_THEME_COUNT: usize = 5;
+pub const MAP_THEME_NAMES: [&str; MAP_THEME_COUNT] =
+    ["Классика", "Океан", "Пламя", "Лайм", "Графит"];
+
+/// Stops всех палитр. Значения «Классики» — точная формула `0x46641C`.
+const THEME_STOPS: [[(f32, [u8; 3]); 5]; MAP_THEME_COUNT] = [
+    [
+        (0.00, [65, 65, 205]),
+        (0.25, [65, 205, 205]),
+        (0.50, [65, 205, 65]),
+        (0.75, [205, 205, 65]),
+        (1.00, [205, 65, 65]),
+    ],
+    [
+        (0.00, [12, 32, 78]),
+        (0.25, [16, 88, 140]),
+        (0.50, [32, 160, 190]),
+        (0.75, [120, 215, 225]),
+        (1.00, [230, 248, 252]),
+    ],
+    [
+        (0.00, [30, 8, 10]),
+        (0.25, [132, 20, 22]),
+        (0.50, [222, 72, 20]),
+        (0.75, [250, 172, 42]),
+        (1.00, [255, 246, 205]),
+    ],
+    [
+        (0.00, [18, 50, 22]),
+        (0.25, [40, 122, 52]),
+        (0.50, [112, 192, 62]),
+        (0.75, [204, 228, 84]),
+        (1.00, [250, 250, 212]),
+    ],
+    [
+        (0.00, [28, 32, 38]),
+        (0.25, [84, 92, 102]),
+        (0.50, [146, 154, 162]),
+        (0.75, [206, 212, 218]),
+        (1.00, [252, 252, 252]),
+    ],
 ];
 
-/// Цвет одной полосы палитры «Классика» для `u in 0..=1`.
+/// Цвет одной полосы палитры `theme` для `u in 0..=1`.
 ///
 /// Полоса выбирается `round(u·21)`, как в `0x46641C`; цвет внутри полосы
 /// интерполируется по stops и округляется по правилам Delphi/Rust.
-pub fn map_color_classic(u: f32) -> [u8; 3] {
+pub fn map_color(theme: usize, u: f32) -> [u8; 3] {
     let u = if u.is_finite() {
         u.clamp(0.0, 1.0)
     } else {
@@ -164,7 +207,8 @@ pub fn map_color_classic(u: f32) -> [u8; 3] {
     };
     let band = ((u * MAP_BANDS as f32 + 0.5) as usize).min(MAP_BANDS - 1);
     let t = band as f32 / MAP_BANDS as f32;
-    for w in CLASSIC_STOPS.windows(2) {
+    let stops = &THEME_STOPS[theme.min(MAP_THEME_COUNT - 1)];
+    for w in stops.windows(2) {
         if t <= w[1].0 {
             let k = (t - w[0].0) / (w[1].0 - w[0].0);
             return [0, 1, 2].map(|i| {
@@ -173,7 +217,12 @@ pub fn map_color_classic(u: f32) -> [u8; 3] {
             });
         }
     }
-    CLASSIC_STOPS[CLASSIC_STOPS.len() - 1].1
+    stops[stops.len() - 1].1
+}
+
+/// «Классика» — точная палитра `0x46641C`.
+pub fn map_color_classic(u: f32) -> [u8; 3] {
+    map_color(0, u)
 }
 
 /// Число отсчётов на трассу из заголовка буфера `0x465C23` (`0x12C`).
@@ -235,12 +284,39 @@ fn sample_grid(w: usize, h: usize, settings: &Settings, include_end: bool) -> Ma
     } else {
         MAP_HEIGHT_M / h as f64
     };
+
+    // 0x466260..0x4662D0: для каждого столбца/строки поворот считается один
+    // раз. В ячейке остаются только вычитание/сложение уже усечённых f32,
+    // поэтому результат бит-в-бит совпадает с `horizon_depth_ctst`.
+    let mut x_ct = Vec::with_capacity(w);
+    let mut x_st = Vec::with_capacity(w);
+    for gx in 0..w {
+        let x = (gx as f64 * dx) as f32;
+        x_ct.push(delphi_round(ct * f64::from(x)));
+        x_st.push(delphi_round(st * f64::from(x)));
+    }
+    let mut y_st = Vec::with_capacity(h);
+    let mut y_ct = Vec::with_capacity(h);
     for gy in 0..h {
         let y = (gy as f64 * dy) as f32;
+        y_st.push(delphi_round(st * f64::from(y)));
+        y_ct.push(delphi_round(ct * f64::from(y)));
+    }
+
+    // 0x4662D1..0x466358 — поворот центра (8000, 4000).
+    let xc = delphi_round(ct * MAP_WIDTH_M) - delphi_round(st * MAP_HEIGHT_M);
+    let yc = delphi_round(st * MAP_WIDTH_M) + delphi_round(ct * MAP_HEIGHT_M);
+    let xc_half = xc / 2.0f32;
+    let yc_half = yc / 2.0f32;
+
+    for gy in 0..h {
         let row = gy * w;
+        let ry = y_st[gy];
+        let cy = y_ct[gy];
         for gx in 0..w {
-            let x = (gx as f64 * dx) as f32;
-            data[row + gx] = horizon_depth_ctst(x, y, ct, st);
+            let xr = x_ct[gx] - ry;
+            let yr = x_st[gx] + cy;
+            data[row + gx] = horizon_from_rotated(xr, yr, xc_half, yc_half);
         }
     }
     MapGrid {
@@ -435,6 +511,23 @@ mod tests {
     }
 
     #[test]
+    fn all_themes_are_distinct_and_clamp_out_of_range() {
+        assert_eq!(MAP_THEME_NAMES.len(), MAP_THEME_COUNT);
+        let first: Vec<_> = (0..MAP_THEME_COUNT).map(|t| map_color(t, 0.0)).collect();
+        for (i, color) in first.iter().enumerate() {
+            assert_eq!(*color, THEME_STOPS[i][0].1);
+            assert!(
+                !first[..i].contains(color),
+                "theme {i} starts with a duplicate color"
+            );
+        }
+        assert_eq!(
+            map_color(MAP_THEME_COUNT + 10, 0.0),
+            map_color(MAP_THEME_COUNT - 1, 0.0)
+        );
+    }
+
+    #[test]
     fn grid_is_finite_and_uses_public_dimensions() {
         let pr = Profile {
             id: 0,
@@ -469,6 +562,47 @@ mod tests {
         assert_eq!((g.width, g.height), (s.map_nodes_x(), s.map_nodes_y()));
         assert_eq!((g.width, g.height), (301, 150));
         assert!(g.data.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn optimized_grid_matches_direct_horizon_eval() {
+        // Оптимизация sample_grid не должна менять ни один отсчёт: старый
+        // точечный `horizon_depth` остаётся эталоном для 0x466250.
+        let s = Settings {
+            angle: 37.0,
+            quality: 3.0,
+            ..Default::default()
+        };
+        let theta = surface_theta(&s);
+        let native = build_map_native(&[], &s);
+        let dx = MAP_WIDTH_M / native.width as f64;
+        let dy = MAP_HEIGHT_M / native.height as f64;
+        for gy in 0..native.height {
+            let y = (gy as f64 * dy) as f32;
+            for gx in 0..native.width {
+                let x = (gx as f64 * dx) as f32;
+                assert_eq!(
+                    native.get(gx, gy),
+                    horizon_depth(x, y, theta),
+                    "native mismatch at ({gx},{gy})"
+                );
+            }
+        }
+
+        let public = build_map(&[], &s);
+        let dx = MAP_WIDTH_M / (public.width - 1) as f64;
+        let dy = MAP_HEIGHT_M / (public.height - 1) as f64;
+        for gy in 0..public.height {
+            let y = (gy as f64 * dy) as f32;
+            for gx in 0..public.width {
+                let x = (gx as f64 * dx) as f32;
+                assert_eq!(
+                    public.get(gx, gy),
+                    horizon_depth(x, y, theta),
+                    "public mismatch at ({gx},{gy})"
+                );
+            }
+        }
     }
 
     #[test]

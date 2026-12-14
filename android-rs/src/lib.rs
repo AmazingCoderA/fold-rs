@@ -11,7 +11,9 @@
 //!   buildMapPixels → [800, 400, argb...]
 //!   buildSectionPixels → [800, 201, t_min_bits, t_max_bits, n_traces, argb...]
 
-use fold::grid::{build_map, build_map_native, build_section, map_color_classic, SECTION_SAMPLES};
+use fold::grid::{
+    build_map, build_map_native, build_section, map_color, SECTION_SAMPLES,
+};
 use fold::model::{
     Pick, Profile, Settings, MAP_IMG_H, MAP_IMG_W, SECTION_IMG_H, SECTION_IMG_W,
 };
@@ -58,12 +60,12 @@ fn grid_bounds(data: &[f32]) -> (f32, f32) {
 }
 
 /// Дословная растеризация `0x46641C` в буфер Image1 800×400, та же что и в GUI.
-fn map_pixels(settings: &Settings) -> Vec<i32> {
+fn map_pixels(settings: &Settings, theme: usize) -> Vec<i32> {
     let grid = build_map_native(&[], settings);
     let (min, max) = grid_bounds(&grid.data);
     let span = (max - min).max(1e-6);
 
-    let mut img = vec![argb(map_color_classic(0.0)); MAP_IMG_W * MAP_IMG_H];
+    let mut img = vec![argb(map_color(theme, 0.0)); MAP_IMG_W * MAP_IMG_H];
     let half = 10.0_f64 / settings.quality.clamp(0.1, 9.99);
     let back = half.trunc() as i32;
     let front = (2.0_f64 * half).trunc() as i32;
@@ -77,7 +79,7 @@ fn map_pixels(settings: &Settings) -> Vec<i32> {
             }
             let sy = MAP_IMG_H as i32 - (gy * MAP_IMG_H / grid.height) as i32;
             let u = ((d - min) / span).clamp(0.0, 1.0);
-            let color = argb(map_color_classic(u));
+            let color = argb(map_color(theme, u));
             // Delphi Canvas.FillRect: right/bottom не включаются.
             let x0 = (sx - back).max(0) as usize;
             let x1 = (sx + front).min(MAP_IMG_W as i32) as usize;
@@ -283,9 +285,10 @@ pub extern "system" fn Java_com_fold_app_FoldNative_buildMapPixels<'local>(
     velocity: jfloat,
     quality: jfloat,
     angle: jfloat,
+    theme: jint,
 ) -> jintArray {
     let settings = make_settings(velocity, quality, angle);
-    let pixels = map_pixels(&settings);
+    let pixels = map_pixels(&settings, theme.max(0) as usize);
     let mut out = Vec::with_capacity(2 + pixels.len());
     out.push(MAP_IMG_W as jint);
     out.push(MAP_IMG_H as jint);
@@ -335,10 +338,12 @@ mod tests {
     #[test]
     fn map_buffer_is_dfm_image1_size() {
         let settings = make_settings(1500.0, 3.0, 0.0);
-        let pixels = map_pixels(&settings);
-        assert_eq!(pixels.len(), MAP_IMG_W * MAP_IMG_H);
-        // Первый пиксель закрыт прямоугольником FillRect, но всегда непрозрачен.
-        assert_ne!((pixels[0] as u32) & 0xFF00_0000u32, 0);
+        for theme in 0..fold::grid::MAP_THEME_COUNT {
+            let pixels = map_pixels(&settings, theme);
+            assert_eq!(pixels.len(), MAP_IMG_W * MAP_IMG_H);
+            // Первый пиксель закрыт прямоугольником FillRect, но всегда непрозрачен.
+            assert_ne!((pixels[0] as u32) & 0xFF00_0000u32, 0);
+        }
     }
 
     #[test]

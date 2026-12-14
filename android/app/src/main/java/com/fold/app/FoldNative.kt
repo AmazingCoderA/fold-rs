@@ -13,7 +13,9 @@ object FoldNative {
     external fun buildMap(data: FloatArray, velocity: Float, quality: Float): FloatArray
 
     /** [800, 400, ARGB...] — карта в пикселях Image1, как в desktop GUI. */
-    external fun buildMapPixels(velocity: Float, quality: Float, angle: Float): IntArray
+    external fun buildMapPixels(
+        velocity: Float, quality: Float, angle: Float, theme: Int
+    ): IntArray
 
     /**
      * [800, 201, t_min_bits, t_max_bits, n_traces, ARGB...] — разрез Image2.

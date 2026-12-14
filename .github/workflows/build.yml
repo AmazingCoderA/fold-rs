@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -88,14 +88,16 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           cargo ndk --manifest-path android-rs/Cargo.toml \
-            -t arm64-v8a -t armeabi-v7a -t x86_64 \
+            -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 \
             -o android/app/src/main/jniLibs build --release
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - name: Assemble APK
-        run: gradle -p android assembleDebug --no-daemon
+        run: gradle -p android assembleRelease --no-daemon
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: fold-android-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error

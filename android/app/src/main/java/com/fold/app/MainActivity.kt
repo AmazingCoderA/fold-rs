@@ -20,7 +20,11 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
+    private lateinit var foldView: FoldView
     private lateinit var coordFields: Array<EditText>
+    private lateinit var vField: EditText
+    private lateinit var qField: EditText
+    private lateinit var aField: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +33,7 @@ class MainActivity : Activity() {
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
+            fitsSystemWindows = true
             setBackgroundColor(Color.WHITE)
         }
         val root = LinearLayout(this).apply {
@@ -58,7 +63,8 @@ class MainActivity : Activity() {
         }
         buttonsScroll.addView(bar)
 
-        val view = FoldView(this)
+        foldView = FoldView(this)
+        val view = foldView
         fun button(name: String, action: () -> Unit) {
             bar.addView(Button(this).apply {
                 text = name
@@ -72,6 +78,11 @@ class MainActivity : Activity() {
         button("Построить") { view.rebuild() }
         button("Стереть") { view.clearTable() }
         button("Удалить все") { view.clearAll() }
+        button("Цвет") {
+            val next = (view.theme + 1) % FoldView.THEME_NAMES.size
+            view.updateTheme(next)
+            view.onStatus?.invoke("Палитра: ${FoldView.THEME_NAMES[next]}")
+        }
         button("Обновить") { openLatestRelease() }
         root.addView(buttonsScroll)
 
@@ -80,9 +91,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(6), 0, dp(2))
         }
-        val vField = numberField("1500") { view.updateVelocity(it.toFloatOrNull() ?: 1500f) }
-        val qField = numberField("3") { view.updateQuality(it.toFloatOrNull() ?: 3f) }
-        val aField = numberField("0") { view.updateAngle(it.toFloatOrNull() ?: 0f) }
+        vField = numberField("1500") { view.updateVelocity(it.toFloatOrNull() ?: 1500f) }
+        qField = numberField("3") { view.updateQuality(it.toFloatOrNull() ?: 3f) }
+        aField = numberField("0") { view.updateAngle(it.toFloatOrNull() ?: 0f) }
         params.addView(labeled("V", vField))
         params.addView(labeled("Качество", qField))
         params.addView(labeled("Угол", aField))
@@ -108,6 +119,23 @@ class MainActivity : Activity() {
             minHeight = dp(28)
             setPadding(0, dp(4), 0, dp(4))
         }
+        val picksView = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.rgb(70, 70, 70))
+            maxLines = 4
+            setPadding(0, dp(2), 0, dp(4))
+        }
+        fun renderPicks(p: FProfile?) {
+            val picks = p?.picks.orEmpty()
+            picksView.text = if (picks.isEmpty()) {
+                "Пики: нет"
+            } else {
+                picks.withIndex().joinToString("   ") { (i, pick) ->
+                    "t%02d = %.3f с".format(i + 1, pick.time)
+                }
+            }
+        }
+        renderPicks(view.profiles.getOrNull(view.selected))
         view.onStatus = { s ->
             status.text = s
             Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
@@ -118,13 +146,26 @@ class MainActivity : Activity() {
             for (i in coordFields.indices) {
                 coordFields[i].setText("%.0f".format(vals[i]))
             }
+            renderPicks(p)
+        }
+
+        if (savedInstanceState != null) {
+            view.restoreState(savedInstanceState)
+            vField.setText("%.0f".format(view.velocity))
+            qField.setText("%.1f".format(view.quality))
+            aField.setText("%.0f".format(view.angle))
+            view.onProfileChanged?.invoke(view.profiles.getOrNull(view.selected))
         }
 
         root.addView(
             view,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(500))
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         )
         root.addView(status)
+        root.addView(picksView)
         root.addView(TextView(this).apply {
             text = "Rust version Fold by Lion 2026"
             textSize = 14f
@@ -135,7 +176,14 @@ class MainActivity : Activity() {
 
         scroll.addView(root)
         setContentView(scroll)
-        view.rebuild()
+        view.rebuildAll()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::foldView.isInitialized) {
+            foldView.saveState(outState)
+        }
     }
 
     private fun numberField(initial: String, changed: (String) -> Unit): EditText =
