@@ -13,7 +13,8 @@
 //! системное, вне клиентской области), чтобы все кнопки были доступны.
 
 use crate::grid::{
-    build_map_native, build_section, profile_time_bounds, section_time_from_y, MapGrid, SectionData,
+    build_map_native, build_section, map_color, profile_time_bounds, section_time_from_y, MapGrid,
+    SectionData, MAP_THEME_COUNT, MAP_THEME_NAMES,
 };
 use crate::io::{fmt_num, parse, serialize};
 use crate::model::{
@@ -27,6 +28,8 @@ use std::sync::{Arc, OnceLock};
 const CW: f32 = 1016.0;
 /// Слой меню поверх клиентской области (в DFM меню системное).
 const MENU_H: f32 = 20.0;
+/// `0x46cc68`/`0x46cd64`: original хранит не больше 15 профилей.
+const MAX_PROFILES: usize = 15;
 
 /// Контролы из DFM (координаты в клиентской области формы).
 const PANEL: (f32, f32, f32, f32) = (4.0, 40.0, 173.0, 629.0); // Panel1
@@ -120,67 +123,6 @@ enum Face {
     Symbol,
     BoldUnderline,
 }
-
-struct Theme {
-    name: &'static str,
-    stops: [(f32, [u8; 3]); 5],
-}
-
-/// Первая палитра — точная из original; остальные — «разнообразнее по цветам».
-const THEMES: [Theme; 5] = [
-    Theme {
-        name: "Классика",
-        // Точная формула 0x46641C: (65,65+560t,205) → (65,205,205) →
-        // (65+560(t−.5),205,65) → (205,205−560(t−.75),65).
-        stops: [
-            (0.00, [65, 65, 205]),
-            (0.25, [65, 205, 205]),
-            (0.50, [65, 205, 65]),
-            (0.75, [205, 205, 65]),
-            (1.00, [205, 65, 65]),
-        ],
-    },
-    Theme {
-        name: "Океан",
-        stops: [
-            (0.00, [12, 32, 78]),
-            (0.25, [16, 88, 140]),
-            (0.50, [32, 160, 190]),
-            (0.75, [120, 215, 225]),
-            (1.00, [230, 248, 252]),
-        ],
-    },
-    Theme {
-        name: "Пламя",
-        stops: [
-            (0.00, [30, 8, 10]),
-            (0.25, [132, 20, 22]),
-            (0.50, [222, 72, 20]),
-            (0.75, [250, 172, 42]),
-            (1.00, [255, 246, 205]),
-        ],
-    },
-    Theme {
-        name: "Лайм",
-        stops: [
-            (0.00, [18, 50, 22]),
-            (0.25, [40, 122, 52]),
-            (0.50, [112, 192, 62]),
-            (0.75, [204, 228, 84]),
-            (1.00, [250, 250, 212]),
-        ],
-    },
-    Theme {
-        name: "Графит",
-        stops: [
-            (0.00, [28, 32, 38]),
-            (0.25, [84, 92, 102]),
-            (0.50, [146, 154, 162]),
-            (0.75, [206, 212, 218]),
-            (1.00, [252, 252, 252]),
-        ],
-    },
-];
 
 pub struct FoldApp {
     profiles: Vec<Profile>,
@@ -370,7 +312,7 @@ impl FoldApp {
         // прямоугольниками 10/step пикселей с жёсткими границами. Порядок
         // обхода i (X) -> j (Y) важен: поздние прямоугольники перекрывают
         // ранние, как в Delphi Canvas.FillRect.
-        let mut img = egui::ColorImage::new([MAP_IMG_W, MAP_IMG_H], scale_color(0.0, theme));
+        let mut img = egui::ColorImage::new([MAP_IMG_W, MAP_IMG_H], band_color(0, theme));
         let half = 10.0_f64 / self.settings.quality.clamp(0.1, 9.99);
         let back = half.trunc() as i32;
         let front = (2.0_f64 * half).trunc() as i32;
@@ -410,6 +352,10 @@ impl FoldApp {
     }
 
     fn add_profile(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
+        if self.profiles.len() >= MAX_PROFILES {
+            self.status = format!("Максимум {MAX_PROFILES} профилей");
+            return;
+        }
         let id = self.profiles.len();
         self.profiles.push(Profile {
             id,
@@ -417,20 +363,8 @@ impl FoldApp {
             y0: y0 as f64,
             x1: x1 as f64,
             y1: y1 as f64,
-            picks: vec![
-                Pick {
-                    trace: 1.0,
-                    time: 3.465,
-                },
-                Pick {
-                    trace: 5.0,
-                    time: 3.520,
-                },
-                Pick {
-                    trace: 10.0,
-                    time: 3.500,
-                },
-            ],
+            // Новый профиль в original приходит с пустой таблицей корреляции.
+            picks: Vec::new(),
         });
         self.selected = id;
         self.xg = format!("{:.0}", x1);
@@ -446,6 +380,46 @@ impl FoldApp {
             self.dirty = true;
             self.status = "Таблица очищена".into();
         }
+    }
+
+    fn prev_profile(&mut self) {
+        if self.selected > 0 {
+            self.select_profile(self.selected - 1);
+        }
+    }
+
+    fn next_profile(&mut self) {
+        if self.selected + 1 < self.profiles.len() {
+            self.select_profile(self.selected + 1);
+        }
+    }
+
+    fn delete_last_pick(&mut self) {
+        if let Some(p) = self.profiles.get_mut(self.selected) {
+            if let Some(pick) = p.picks.pop() {
+                self.dirty = true;
+                self.status = format!("Пик t{:.3} с удалён", pick.time);
+            }
+        }
+    }
+
+    fn delete_all_profiles(&mut self) {
+        self.profiles.clear();
+        self.selected = 0;
+        self.xg = "0".into();
+        self.yg = "0".into();
+        self.sync_grid_text();
+        self.time_key = None;
+        self.dirty = true;
+        self.status = "Все профили удалены".into();
+    }
+
+    /// F5/«Построить»: принудительный пересчёт даже при том же ключе.
+    fn force_recalc(&mut self) {
+        self.map_key = None;
+        self.time_key = None;
+        self.dirty = true;
+        self.status = "Пересчёт".into();
     }
 
     fn select_profile(&mut self, idx: usize) {
@@ -570,13 +544,16 @@ fn bounds(g: &MapGrid) -> (f32, f32) {
     (min, max)
 }
 
-/// 21 цвет каждой палитры считается один раз: раньше `scale_color` с циклом
-/// по stops и `[u8; 3]` вызывался для каждого из 500 000 пикселей карты.
-fn palette_lut() -> &'static [[Color32; BANDS]; THEMES.len()] {
-    static LUT: OnceLock<[[Color32; BANDS]; THEMES.len()]> = OnceLock::new();
+/// 21 цвет каждой палитры считается один раз. Источник цветов — ядро
+/// (`map_color`), поэтому GUI и Android не могут разойтись по stops.
+fn palette_lut() -> &'static [[Color32; BANDS]; MAP_THEME_COUNT] {
+    static LUT: OnceLock<[[Color32; BANDS]; MAP_THEME_COUNT]> = OnceLock::new();
     LUT.get_or_init(|| {
         std::array::from_fn(|theme| {
-            std::array::from_fn(|band| scale_color(band as f32 / BANDS as f32, theme))
+            std::array::from_fn(|band| {
+                let c = map_color(theme, band as f32 / BANDS as f32);
+                Color32::from_rgb(c[0], c[1], c[2])
+            })
         })
     })
 }
@@ -592,21 +569,6 @@ fn palette(u: f32, theme: usize) -> Color32 {
     // ближайшую полосу — это `round(u·21)`, а не `floor`.
     let band = (u * BANDS as f32 + 0.5) as usize;
     band_color(band, theme)
-}
-
-fn scale_color(t: f32, theme: usize) -> Color32 {
-    let stops = THEMES[theme].stops;
-    for w in stops.windows(2) {
-        if t <= w[1].0 {
-            let k = (t - w[0].0) / (w[1].0 - w[0].0);
-            let c = [0, 1, 2].map(|i| {
-                (w[0].1[i] as f32 + (w[1].1[i] as f32 - w[0].1[i] as f32) * k).round() as u8
-            });
-            return Color32::from_rgb(c[0], c[1], c[2]);
-        }
-    }
-    let c = stops[stops.len() - 1].1;
-    Color32::from_rgb(c[0], c[1], c[2])
 }
 
 #[inline]
@@ -1006,17 +968,31 @@ impl eframe::App for FoldApp {
         let in_text_field = focused_now
             .map(|id| FIELDS.iter().any(|f| id == egui::Id::new(*f)))
             .unwrap_or(false);
+        // Стрелки не должны уводить профиль, пока курсор стоит в любом
+        // текстовом поле (включая окно готовой строки).
+        let typing = ctx.wants_keyboard_input();
         for (key, alt) in shortcuts {
             match key {
                 egui::Key::F2 => self.show_about = !self.show_about,
                 egui::Key::F3 => self.show_profiles = !self.show_profiles,
                 egui::Key::F4 => self.clear_table(),
+                egui::Key::F5 => self.force_recalc(),
+                egui::Key::ArrowLeft if !typing => self.prev_profile(),
+                egui::Key::ArrowRight if !typing => self.next_profile(),
+                egui::Key::Escape => {
+                    // Esc закрывает все окна и отменяет незавершённое рисование.
+                    self.show_about = false;
+                    self.show_profiles = false;
+                    self.show_help = false;
+                    self.show_io = false;
+                    self.drag_start = None;
+                    self.drag_cur = None;
+                }
                 egui::Key::Delete if !in_text_field => {
                     if alt {
                         self.clear_table();
-                    } else if let Some(pr) = self.profiles.get_mut(self.selected) {
-                        pr.picks.pop();
-                        self.dirty = true;
+                    } else {
+                        self.delete_last_pick();
                     }
                 }
                 _ => {}
@@ -1075,10 +1051,32 @@ impl eframe::App for FoldApp {
                 self.io_error.clear();
                 self.show_io = true;
             }
+            // Быстрые действия в свободной части верхней полосы: чаще всего
+            // нужны навигация, пересчёт и очистка, а не поход в меню.
+            if button(ui, view, mb(366.0, 58.0), "q_prev", "Назад") {
+                self.prev_profile();
+            }
+            if button(ui, view, mb(428.0, 58.0), "q_next", "Далее") {
+                self.next_profile();
+            }
+            if button(ui, view, mb(490.0, 82.0), "q_build", "Построить") {
+                self.force_recalc();
+            }
+            if button(ui, view, mb(576.0, 90.0), "q_del_all", "Удалить всё") {
+                self.delete_all_profiles();
+            }
+            if button(ui, view, mb(670.0, 62.0), "q_pick_del", "Пик −") {
+                self.delete_last_pick();
+            }
+            if button(ui, view, mb(742.0, 62.0), "q_io", "Ввести") {
+                self.io_text = serialize(&self.profiles, &self.settings);
+                self.io_error.clear();
+                self.show_io = true;
+            }
             if button(ui, view, mb(860.0, 60.0), "m_theme", "Цвет") {
-                self.theme = (self.theme + 1) % THEMES.len();
+                self.theme = (self.theme + 1) % MAP_THEME_COUNT;
                 self.dirty = true;
-                self.status = format!("Палитра: {}", THEMES[self.theme].name);
+                self.status = format!("Палитра: {}", MAP_THEME_NAMES[self.theme]);
             }
             if button(ui, view, mb(924.0, 88.0), "m_help", "Справка") {
                 self.show_help = !self.show_help;
@@ -1423,7 +1421,7 @@ impl eframe::App for FoldApp {
             }
             // ── карта Image1 (200,40,800,400) ─────────────────────────────────
             let map = view.r(MAP.0, MAP.1, MAP.2, MAP.3);
-            ui.painter().rect_filled(map, 0.0, scale_color(0.0, theme));
+            ui.painter().rect_filled(map, 0.0, band_color(0, theme));
             if let Some(tex) = &self.texture {
                 ui.painter().image(
                     tex.id(),
@@ -1683,7 +1681,7 @@ impl eframe::App for FoldApp {
                     .show(ctx, |ui| {
                         ui.label("Fold — структурная карта отражающего горизонта");
                         ui.label(format!("Расчёт: {:.3} мс", self.last_ms));
-                        ui.label("Палитра: ".to_owned() + THEMES[theme].name);
+                        ui.label("Палитра: ".to_owned() + MAP_THEME_NAMES[theme]);
                         if !self.status.is_empty() {
                             ui.label(self.status.clone());
                         }
@@ -1703,12 +1701,11 @@ impl eframe::App for FoldApp {
                             self.selected + 1,
                             self.profiles.len()
                         ));
-                        if ui.button("Назад").clicked() && self.selected > 0 {
-                            self.select_profile(self.selected - 1);
+                        if ui.button("Назад").clicked() {
+                            self.prev_profile();
                         }
-                        if ui.button("Далее").clicked() && self.selected + 1 < self.profiles.len()
-                        {
-                            self.select_profile(self.selected + 1);
+                        if ui.button("Далее").clicked() {
+                            self.next_profile();
                         }
                         if ui.button("Ввести вручную").clicked() {
                             self.io_text = serialize(&self.profiles, &self.settings);
@@ -1717,11 +1714,8 @@ impl eframe::App for FoldApp {
                             close = true;
                         }
                         if ui.button("Удалить все").clicked() {
-                            self.profiles.clear();
-                            self.selected = 0;
-                            self.sync_grid_text();
-                            self.dirty = true;
-                            self.status = "Все профили удалены".into();
+                            self.delete_all_profiles();
+                            close = true;
                         }
                         if ui.button("Cтереть таблицу").clicked() {
                             self.clear_table();
@@ -1749,7 +1743,12 @@ impl eframe::App for FoldApp {
                         ui.label("Строка — экспорт/импорт готовой строки данных.");
                         ui.label("Цвет — переключение палитры карты и легенды.");
                         ui.separator();
-                        ui.label("Tab / Shift+Tab — переход между полями ввода.");
+                        ui.label(
+                            "Tab / Shift+Tab — переход между полями ввода, Enter — применить.",
+                        );
+                        ui.label("F5 — пересчитать; ←/→ — профиль; Esc — закрыть окна.");
+                        ui.label("Delete — удалить последний пик, Alt+Delete — очистить таблицу.");
+                        ui.label("Сверху: Назад/Далее/Построить/Удалить всё/Пик −/Ввести.");
                         ui.label("Оригинал — забытый эксперимент. Лицензий и обещаний нет.");
                     });
             }
@@ -1776,7 +1775,9 @@ impl eframe::App for FoldApp {
                             }
                             if ui.button("Применить").clicked() {
                                 match parse(&self.io_text) {
-                                    Ok((profiles, settings)) => {
+                                    Ok((mut profiles, settings)) => {
+                                        let truncated = profiles.len() > MAX_PROFILES;
+                                        profiles.truncate(MAX_PROFILES);
                                         let grid = profiles
                                             .first()
                                             .map(|p| {
@@ -1804,8 +1805,14 @@ impl eframe::App for FoldApp {
                                         self.time_key = None;
                                         self.dirty = true;
                                         self.io_error.clear();
-                                        self.status =
-                                            format!("Загружено профилей: {}", self.profiles.len());
+                                        self.status = if truncated {
+                                            format!(
+                                                "Загружено профилей: {} (лимит {MAX_PROFILES})",
+                                                self.profiles.len()
+                                            )
+                                        } else {
+                                            format!("Загружено профилей: {}", self.profiles.len())
+                                        };
                                     }
                                     Err(err) => self.io_error = err,
                                 }
@@ -1854,8 +1861,7 @@ mod tests {
         assert_eq!(band_color(0, 0), palette(0.0, 0));
         assert_eq!(band_color(20, 0), palette(1.0, 0));
         // Ядро и Android обязаны использовать ту же формулу 0x46641C.
-        assert_eq!(THEMES.len(), crate::grid::MAP_THEME_COUNT);
-        for theme in 0..THEMES.len() {
+        for theme in 0..MAP_THEME_COUNT {
             for u in [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0] {
                 let core = crate::grid::map_color(theme, u);
                 let gui = palette(u, theme);
@@ -1866,7 +1872,22 @@ mod tests {
                     "palette drift at theme={theme}, u={u}"
                 );
             }
+            for band in 0..BANDS {
+                let core = map_color(theme, band as f32 / BANDS as f32);
+                let rgba = band_color(band, theme).to_array();
+                assert_eq!(
+                    [rgba[0], rgba[1], rgba[2]],
+                    core,
+                    "band drift at theme={theme}, band={band}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn original_profile_limit_is_15() {
+        // 0x46cc68/0x46cd64: не больше 15 профилей.
+        assert_eq!(MAX_PROFILES, 15);
     }
 
     #[test]

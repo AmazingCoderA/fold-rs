@@ -25,6 +25,8 @@ private const val SECTION_H = 201
 // 0x468780 / desktop GUI: пики и клик по Image2 используют 11 условных трасс,
 // независимо от числа отсчётов, нарисованных в Image2.
 private const val SECTION_PICK_TRACES = 11.0
+// 0x46cc68/0x46cd64: original хранит не больше 15 профилей.
+private const val MAX_PROFILES = 15
 
 class FoldView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
@@ -284,6 +286,9 @@ class FoldView @JvmOverloads constructor(
                 }
                 restored.add(FProfile(x0, y0, x1, y1, picks))
             }
+            while (restored.size > MAX_PROFILES) {
+                restored.removeAt(restored.size - 1)
+            }
             profiles = restored
         }
         seedDefaultPicks = false
@@ -475,12 +480,16 @@ class FoldView @JvmOverloads constructor(
                         .coerceIn(0.0, MAP_X_M)
                     val y1 = (MAP_Y_M - (b.second - mr.top) / mr.height() * MAP_Y_M)
                         .coerceIn(0.0, MAP_Y_M)
-                    selected = profiles.size
-                    profiles.add(FProfile(x0, y0, x1, y1))
-                    // Карта от профилей не зависит, пересчитываем только разрез.
-                    rebuildSection()
-                    onProfileChanged?.invoke(profiles[selected])
-                    onStatus?.invoke("Профиль ${selected + 1} добавлен")
+                    if (profiles.size >= MAX_PROFILES) {
+                        onStatus?.invoke("Максимум $MAX_PROFILES профилей")
+                    } else {
+                        selected = profiles.size
+                        profiles.add(FProfile(x0, y0, x1, y1))
+                        // Карта от профилей не зависит, пересчитываем только разрез.
+                        rebuildSection()
+                        onProfileChanged?.invoke(profiles[selected])
+                        onStatus?.invoke("Профиль ${selected + 1} добавлен")
+                    }
                 }
                 dragStart = null
                 dragCur = null
