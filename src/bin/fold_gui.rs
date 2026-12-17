@@ -3,6 +3,7 @@ fn main() -> eframe::Result<()> {
     // которое в Delphi системное и не входит в клиентскую область.
     // Окно растягиваемое: gui.rs масштабирует DFM-координаты одним
     // коэффициентом для обеих осей, поэтому подпись внизу не обрезается.
+    let tutorial = std::env::args().any(|a| a == "--tutorial");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Fold")
@@ -14,6 +15,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Fold",
         options,
-        Box::new(|cc| Ok(Box::new(fold::gui::FoldApp::new(cc)))),
+        Box::new(move |cc| {
+            Ok(Box::new(fold::gui::FoldApp::new_with_tutorial(
+                cc, tutorial,
+            )))
+        }),
     )
 }

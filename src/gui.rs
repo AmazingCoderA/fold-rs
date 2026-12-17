@@ -30,6 +30,102 @@ const CW: f32 = 1016.0;
 const MENU_H: f32 = 20.0;
 /// `0x46cc68`/`0x46cd64`: original хранит не больше 15 профилей.
 const MAX_PROFILES: usize = 15;
+const TUTORIAL_STEP_SECONDS: f64 = 4.5;
+
+#[derive(Clone, Copy)]
+enum TutorialAction {
+    None,
+    CycleTheme,
+}
+
+#[derive(Clone, Copy)]
+struct TutorialStep {
+    /// Цель виртуального курсора в координатах DFM.
+    target: (f32, f32),
+    title: &'static str,
+    text: &'static str,
+    action: TutorialAction,
+}
+
+const TUTORIAL_STEPS: [TutorialStep; 10] = [
+    TutorialStep {
+        target: (102.0, 79.0),
+        title: "1. Скорость V ср",
+        text: "В обучении уже подставлено 1200 м/с. Поле ограничено 1000..7000, как в оригинале.",
+        action: TutorialAction::None,
+    },
+    TutorialStep {
+        target: (102.0, 115.0),
+        title: "2. Параметр f",
+        text: "Здесь 210. Оригинал не использует f в расчёте карты — это проверено по 0x466250.",
+        action: TutorialAction::None,
+    },
+    TutorialStep {
+        target: (136.0, 647.0),
+        title: "3. Качество",
+        text: "0.5 → внутренняя сетка N=trunc(q·100)+1. Качество меняет только карту, разрез не пересчитывается.",
+        action: TutorialAction::None,
+    },
+    TutorialStep {
+        target: (93.0, 230.0),
+        title: "4. Координаты профиля",
+        text: "X1/Y1/X2/Y2. Tab и Shift+Tab ходят по полям в порядке DFM, Enter применяет значение.",
+        action: TutorialAction::None,
+    },
+    TutorialStep {
+        target: (600.0, 240.0),
+        title: "5. Карта и профили",
+        text: "Профиль рисуется перетаскиванием по карте. В демо уже 3 профиля; лимит оригинала — 15.",
+        action: TutorialAction::None,
+    },
+    TutorialStep {
+        target: (600.0, 570.0),
+        title: "6. Временной разрез",
+        text: "Клик по разрезу ставит пик. Красная черточка 12×4 — оригинальный маркер HACHA.",
+        action: TutorialAction::None,
+    },
+    TutorialStep {
+        target: (95.0, 480.0),
+        title: "7. Таблица пиков",
+        text: "t01…; крестик удаляет строку, Delete — последний пик, Alt+Delete очищает таблицу.",
+        action: TutorialAction::None,
+    },
+    TutorialStep {
+        target: (890.0, -10.0),
+        title: "8. Палитра",
+        text: "Цвет переключает 5 палитр. Карта пересчитывается, разрез остаётся готовым.",
+        action: TutorialAction::CycleTheme,
+    },
+    TutorialStep {
+        target: (327.0, -10.0),
+        title: "9. Строка данных",
+        text: "Здесь экспорт и импорт готовой строки. F5 пересчитывает всё принудительно.",
+        action: TutorialAction::None,
+    },
+    TutorialStep {
+        target: (968.0, -10.0),
+        title: "10. Готово",
+        text: "Tab/Shift+Tab, Enter, F5, ←/→, Esc, Delete/Alt+Delete. Закрыть обучение — вернутся твои данные.",
+        action: TutorialAction::None,
+    },
+];
+
+struct TutorialBackup {
+    profiles: Vec<Profile>,
+    settings: Settings,
+    selected: usize,
+    v: String,
+    fval: String,
+    quality: String,
+    xang: String,
+    yang: String,
+    xg: String,
+    yg: String,
+    grid_text: [String; 4],
+    theme: usize,
+    io_text: String,
+    io_error: String,
+}
 
 /// Контролы из DFM (координаты в клиентской области формы).
 const PANEL: (f32, f32, f32, f32) = (4.0, 40.0, 173.0, 629.0); // Panel1
@@ -150,6 +246,12 @@ pub struct FoldApp {
     show_help: bool,
     show_io: bool,
     show_profiles: bool,
+    show_tutorial: bool,
+    tutorial_step: usize,
+    tutorial_auto: bool,
+    tutorial_elapsed: f64,
+    tutorial_cursor: Pos2,
+    tutorial_backup: Option<TutorialBackup>,
     io_text: String,
     io_error: String,
     theme: usize,
@@ -177,6 +279,10 @@ pub struct FoldApp {
 
 impl FoldApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::new_with_tutorial(cc, false)
+    }
+
+    pub fn new_with_tutorial(cc: &eframe::CreationContext<'_>, start_tutorial: bool) -> Self {
         let fonts_ok = install_fonts(cc);
         // Значения полей — строго из DFM: Edit2='1500', Edit1='3', Edit3='95',
         // Edit4='0', Edit5='0'.
@@ -217,7 +323,7 @@ impl FoldApp {
                 .collect(),
             ..base
         }];
-        Self {
+        let mut app = Self {
             profiles,
             settings,
             selected: 0,
@@ -239,6 +345,12 @@ impl FoldApp {
             show_help: false,
             show_io: false,
             show_profiles: false,
+            show_tutorial: false,
+            tutorial_step: 0,
+            tutorial_auto: true,
+            tutorial_elapsed: 0.0,
+            tutorial_cursor: Pos2::new(828.0, -10.0),
+            tutorial_backup: None,
             io_text: String::new(),
             io_error: String::new(),
             theme: 0,
@@ -253,7 +365,11 @@ impl FoldApp {
             },
             last_focused: None,
             sec_pointer_down: false,
+        };
+        if start_tutorial {
+            app.start_tutorial(&cc.egui_ctx);
         }
+        app
     }
 
     /// Пересчитывает Range и текстуру Image2 только при изменении профиля, V
@@ -434,6 +550,239 @@ impl FoldApp {
         self.status = format!("Профиль {}", idx + 1);
     }
 
+    fn start_tutorial(&mut self, ctx: &egui::Context) {
+        let settings = Settings {
+            velocity: 1200.0,
+            quality: 0.5,
+            angle: 0.0,
+            ..Default::default()
+        };
+        let profiles = tutorial_profiles(&settings);
+        self.tutorial_backup = Some(TutorialBackup {
+            profiles: self.profiles.clone(),
+            settings: self.settings.clone(),
+            selected: self.selected,
+            v: self.v.clone(),
+            fval: self.fval.clone(),
+            quality: self.quality.clone(),
+            xang: self.xang.clone(),
+            yang: self.yang.clone(),
+            xg: self.xg.clone(),
+            yg: self.yg.clone(),
+            grid_text: self.grid_text.clone(),
+            theme: self.theme,
+            io_text: self.io_text.clone(),
+            io_error: self.io_error.clone(),
+        });
+        self.show_about = false;
+        self.show_help = false;
+        self.show_io = false;
+        self.show_profiles = false;
+        self.show_tutorial = true;
+        self.tutorial_step = 0;
+        self.tutorial_auto = true;
+        self.tutorial_elapsed = 0.0;
+        self.tutorial_cursor = Pos2::new(828.0, -10.0);
+        self.settings = settings;
+        self.profiles = profiles;
+        self.selected = 0;
+        self.theme = 0;
+        self.v = "1200".into();
+        self.fval = "210".into();
+        self.quality = "0.5".into();
+        self.xang = "0".into();
+        self.yang = "0".into();
+        self.sync_grid_text();
+        let (x1, ymid) = self
+            .profiles
+            .first()
+            .map(|p| (p.x1, (p.y0 + p.y1) * 0.5))
+            .unwrap_or((0.0, 0.0));
+        self.xg = format!("{x1:.0}");
+        self.yg = format!("{ymid:.0}");
+        self.io_text = serialize(&self.profiles, &self.settings);
+        self.io_error.clear();
+        self.map_key = None;
+        self.time_key = None;
+        self.dirty = true;
+        self.status = "Обучение: демо-данные загружены".into();
+        ctx.request_repaint();
+    }
+
+    fn stop_tutorial(&mut self, ctx: &egui::Context) {
+        if let Some(b) = self.tutorial_backup.take() {
+            self.profiles = b.profiles;
+            self.settings = b.settings;
+            self.selected = b.selected;
+            self.v = b.v;
+            self.fval = b.fval;
+            self.quality = b.quality;
+            self.xang = b.xang;
+            self.yang = b.yang;
+            self.xg = b.xg;
+            self.yg = b.yg;
+            self.grid_text = b.grid_text;
+            self.theme = b.theme;
+            self.io_text = b.io_text;
+            self.io_error = b.io_error;
+            self.map_key = None;
+            self.time_key = None;
+            self.dirty = true;
+            self.status = "Обучение закрыто: данные восстановлены".into();
+        }
+        self.show_tutorial = false;
+        self.tutorial_auto = false;
+        ctx.request_repaint();
+    }
+
+    fn toggle_tutorial(&mut self, ctx: &egui::Context) {
+        if self.show_tutorial {
+            self.stop_tutorial(ctx);
+        } else {
+            self.start_tutorial(ctx);
+        }
+    }
+
+    fn apply_tutorial_action(&mut self) {
+        if matches!(
+            TUTORIAL_STEPS[self.tutorial_step.min(TUTORIAL_STEPS.len() - 1)].action,
+            TutorialAction::CycleTheme
+        ) {
+            self.theme = (self.theme + 1) % MAP_THEME_COUNT;
+            self.dirty = true;
+        }
+    }
+
+    fn tutorial_next(&mut self, from_auto: bool) {
+        if self.tutorial_step + 1 < TUTORIAL_STEPS.len() {
+            self.tutorial_step += 1;
+            self.tutorial_elapsed = 0.0;
+            self.apply_tutorial_action();
+        } else {
+            self.tutorial_auto = false;
+        }
+        if !from_auto {
+            self.tutorial_auto = false;
+        }
+    }
+
+    fn tutorial_prev(&mut self) {
+        if self.tutorial_step > 0 {
+            self.tutorial_step -= 1;
+            self.tutorial_elapsed = 0.0;
+        }
+        self.tutorial_auto = false;
+    }
+
+    fn update_tutorial(&mut self, ctx: &egui::Context) {
+        if !self.show_tutorial {
+            return;
+        }
+        let step = &TUTORIAL_STEPS[self.tutorial_step.min(TUTORIAL_STEPS.len() - 1)];
+        let target = Pos2::new(step.target.0, step.target.1);
+        let dt = f64::from(ctx.input(|i| i.stable_dt).min(0.1));
+        let alpha = (dt * 7.0).min(1.0) as f32;
+        self.tutorial_cursor = Pos2::new(
+            self.tutorial_cursor.x + (target.x - self.tutorial_cursor.x) * alpha,
+            self.tutorial_cursor.y + (target.y - self.tutorial_cursor.y) * alpha,
+        );
+        if self.tutorial_auto {
+            self.tutorial_elapsed += dt;
+            if self.tutorial_elapsed >= TUTORIAL_STEP_SECONDS {
+                self.tutorial_next(true);
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn draw_tutorial(&mut self, ctx: &egui::Context) {
+        if !self.show_tutorial {
+            return;
+        }
+        let idx = self.tutorial_step.min(TUTORIAL_STEPS.len() - 1);
+        let step = TUTORIAL_STEPS[idx];
+        let auto = self.tutorial_auto;
+        let cursor = self.view.p(self.tutorial_cursor.x, self.tutorial_cursor.y);
+        let s = self.view.scale.max(0.5);
+        let pulse = (ctx.input(|i| i.time) as f32 * 5.0).sin() * 0.5 + 0.5;
+        let col = Color32::from_rgb(255, 50, 40);
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("tutorial_cursor"),
+        ));
+        painter.circle_stroke(cursor, (10.0 + 5.0 * pulse) * s, Stroke::new(2.5 * s, col));
+        painter.line_segment(
+            [cursor, cursor + egui::vec2(9.0 * s, 16.0 * s)],
+            Stroke::new(2.5 * s, col),
+        );
+        painter.line_segment(
+            [
+                cursor + egui::vec2(9.0 * s, 16.0 * s),
+                cursor + egui::vec2(3.0 * s, 14.0 * s),
+            ],
+            Stroke::new(2.5 * s, col),
+        );
+        painter.circle_filled(cursor, 3.0 * s, col);
+
+        let mut prev = false;
+        let mut next = false;
+        let mut toggle = false;
+        let mut close = false;
+        egui::Window::new("Обучение")
+            .anchor(egui::Align2::RIGHT_TOP, [-18.0, 48.0])
+            .collapsible(false)
+            .resizable(false)
+            .default_width(300.0)
+            .show(ctx, |ui| {
+                ui.label(egui::RichText::new(step.title).strong());
+                ui.label(step.text);
+                ui.label(format!(
+                    "Шаг {} из {} · {}",
+                    idx + 1,
+                    TUTORIAL_STEPS.len(),
+                    if auto {
+                        "автопоказ"
+                    } else {
+                        "пауза"
+                    }
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button("Назад").clicked() {
+                        prev = true;
+                    }
+                    if ui
+                        .button(if auto {
+                            "Пауза"
+                        } else {
+                            "Продолжить"
+                        })
+                        .clicked()
+                    {
+                        toggle = true;
+                    }
+                    if ui.button("Далее").clicked() {
+                        next = true;
+                    }
+                    if ui.button("Закрыть").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if prev {
+            self.tutorial_prev();
+        }
+        if next {
+            self.tutorial_next(false);
+        }
+        if toggle {
+            self.tutorial_auto = !self.tutorial_auto;
+            self.tutorial_elapsed = 0.0;
+        }
+        if close {
+            self.stop_tutorial(ctx);
+        }
+    }
+
     /// Перезагрузить четыре ячейки из активного профиля (смена профиля/импорт).
     fn sync_grid_text(&mut self) {
         let Some(p) = self.profiles.get(self.selected) else {
@@ -524,6 +873,46 @@ fn install_fonts(cc: &eframe::CreationContext<'_>) -> bool {
     }
     cc.egui_ctx.set_fonts(fonts);
     true
+}
+
+/// Демо-сценарий обучения: три профиля и пики на 20/35/50/65/80% разреза.
+fn tutorial_profiles(settings: &Settings) -> Vec<Profile> {
+    let specs = [
+        (100.0, 100.0, 3100.0, 100.0),
+        (500.0, 1500.0, 4500.0, 2500.0),
+        (3200.0, 2900.0, 3700.0, 1100.0),
+    ];
+    let demos = [
+        (1.0_f64, 0.20_f64),
+        (3.0, 0.35),
+        (5.0, 0.50),
+        (7.0, 0.65),
+        (10.0, 0.80),
+    ];
+    specs
+        .iter()
+        .enumerate()
+        .map(|(id, &(x0, y0, x1, y1))| {
+            let base = Profile {
+                id,
+                x0,
+                y0,
+                x1,
+                y1,
+                picks: Vec::new(),
+            };
+            let (t0, t1) = profile_time_bounds(&base, settings);
+            let span = (t1 - t0).max(1e-6);
+            let picks = demos
+                .iter()
+                .map(|&(trace, k)| Pick {
+                    trace,
+                    time: t0 + k * span,
+                })
+                .collect();
+            Profile { picks, ..base }
+        })
+        .collect()
 }
 
 fn bounds(g: &MapGrid) -> (f32, f32) {
@@ -881,6 +1270,7 @@ fn button(ui: &mut egui::Ui, view: View, rect: Rect, id: &'static str, text: &st
 
 impl eframe::App for FoldApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.update_tutorial(ctx);
         if self.dirty {
             self.recalc(ctx);
         }
@@ -1053,25 +1443,33 @@ impl eframe::App for FoldApp {
             }
             // Быстрые действия в свободной части верхней полосы: чаще всего
             // нужны навигация, пересчёт и очистка, а не поход в меню.
-            if button(ui, view, mb(366.0, 58.0), "q_prev", "Назад") {
+            if button(ui, view, mb(364.0, 56.0), "q_prev", "Назад") {
                 self.prev_profile();
             }
-            if button(ui, view, mb(428.0, 58.0), "q_next", "Далее") {
+            if button(ui, view, mb(426.0, 56.0), "q_next", "Далее") {
                 self.next_profile();
             }
-            if button(ui, view, mb(490.0, 82.0), "q_build", "Построить") {
+            if button(ui, view, mb(488.0, 80.0), "q_build", "Построить") {
                 self.force_recalc();
             }
-            if button(ui, view, mb(576.0, 90.0), "q_del_all", "Удалить всё") {
+            if button(ui, view, mb(574.0, 88.0), "q_del_all", "Удалить всё") {
                 self.delete_all_profiles();
             }
-            if button(ui, view, mb(670.0, 62.0), "q_pick_del", "Пик −") {
+            if button(ui, view, mb(666.0, 62.0), "q_pick_del", "Пик −") {
                 self.delete_last_pick();
             }
-            if button(ui, view, mb(742.0, 62.0), "q_io", "Ввести") {
+            if button(ui, view, mb(732.0, 60.0), "q_io", "Ввести") {
                 self.io_text = serialize(&self.profiles, &self.settings);
                 self.io_error.clear();
                 self.show_io = true;
+            }
+            let tut_label = if self.show_tutorial {
+                "Стоп"
+            } else {
+                "Обучение"
+            };
+            if button(ui, view, mb(796.0, 64.0), "q_tutorial", tut_label) {
+                self.toggle_tutorial(ui.ctx());
             }
             if button(ui, view, mb(860.0, 60.0), "m_theme", "Цвет") {
                 self.theme = (self.theme + 1) % MAP_THEME_COUNT;
@@ -1748,7 +2146,10 @@ impl eframe::App for FoldApp {
                         );
                         ui.label("F5 — пересчитать; ←/→ — профиль; Esc — закрыть окна.");
                         ui.label("Delete — удалить последний пик, Alt+Delete — очистить таблицу.");
-                        ui.label("Сверху: Назад/Далее/Построить/Удалить всё/Пик −/Ввести.");
+                        ui.label(
+                            "Сверху: Назад/Далее/Построить/Удалить всё/Пик −/Ввести/Обучение.",
+                        );
+                        ui.label("Обучение само заполняет демо-данные и показывает курсором шаги.");
                         ui.label("Оригинал — забытый эксперимент. Лицензий и обещаний нет.");
                     });
             }
@@ -1827,6 +2228,7 @@ impl eframe::App for FoldApp {
                 self.show_io = false;
             }
         });
+        self.draw_tutorial(ctx);
         self.last_focused = ctx.memory(|m| m.focused());
     }
 }
