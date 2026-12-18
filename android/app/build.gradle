@@ -9,8 +9,8 @@ plugins {
 def stableStorePassword = System.getenv('FOLD_KEYSTORE_PASSWORD') ?: 'fold2026'
 def stableKeyAlias = System.getenv('FOLD_KEYSTORE_ALIAS') ?: 'fold'
 def stableKeyPassword = System.getenv('FOLD_KEYSTORE_KEY_PASSWORD') ?: 'fold2026'
-def appVersionName = System.getenv('FOLD_VERSION_NAME') ?: '0.10.10'
-def appVersionCode = (System.getenv('FOLD_VERSION_CODE') ?: '10010').toInteger()
+def appVersionName = System.getenv('FOLD_VERSION_NAME') ?: '0.10.11'
+def appVersionCode = (System.getenv('FOLD_VERSION_CODE') ?: '10011').toInteger()
 
 android {
     namespace 'com.fold.app'

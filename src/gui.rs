@@ -63,7 +63,7 @@ const TUTORIAL_STEPS: [TutorialStep; 10] = [
     TutorialStep {
         target: (136.0, 647.0),
         title: "3. Качество",
-        text: "0.5 → внутренняя сетка N=trunc(q·100)+1. Качество меняет только карту, разрез не пересчитывается.",
+        text: "0.5; внутренняя сетка N=trunc(q*100)+1. Качество меняет только карту, разрез не пересчитывается.",
         action: TutorialAction::None,
     },
     TutorialStep {
@@ -87,25 +87,25 @@ const TUTORIAL_STEPS: [TutorialStep; 10] = [
     TutorialStep {
         target: (95.0, 480.0),
         title: "7. Таблица пиков",
-        text: "t01…; крестик удаляет строку, Delete — последний пик, Alt+Delete очищает таблицу.",
+        text: "t01…; крестик удаляет строку, Backspace — последний пик, Alt+Del очищает таблицу.",
         action: TutorialAction::None,
     },
     TutorialStep {
-        target: (890.0, -10.0),
+        target: (230.0, -10.0),
         title: "8. Палитра",
-        text: "Цвет переключает 5 палитр. Карта пересчитывается, разрез остаётся готовым.",
+        text: "Вид: палитра, 5 вариантов. Карта пересчитывается, разрез остаётся готовым.",
         action: TutorialAction::CycleTheme,
     },
     TutorialStep {
-        target: (327.0, -10.0),
+        target: (49.0, -10.0),
         title: "9. Строка данных",
-        text: "Здесь экспорт и импорт готовой строки. F5 пересчитывает всё принудительно.",
+        text: "Профили: Ввести вручную… открывает экспорт/импорт строки. F5 пересчитывает всё.",
         action: TutorialAction::None,
     },
     TutorialStep {
-        target: (968.0, -10.0),
+        target: (313.0, -10.0),
         title: "10. Готово",
-        text: "Tab/Shift+Tab, Enter, F5, ←/→, Esc, Delete/Alt+Delete. Закрыть обучение — вернутся твои данные.",
+        text: "Tab/Shift+Tab, Enter, F1, F2/F3/F4, F5, стрелки, Esc, Del/Alt+Del. Закрытие вернёт твои данные.",
         action: TutorialAction::None,
     },
 ];
@@ -114,6 +114,7 @@ struct TutorialBackup {
     profiles: Vec<Profile>,
     settings: Settings,
     selected: usize,
+    deleted_profile: Option<(usize, Profile)>,
     v: String,
     fval: String,
     quality: String,
@@ -224,6 +225,7 @@ pub struct FoldApp {
     profiles: Vec<Profile>,
     settings: Settings,
     selected: usize,
+    deleted_profile: Option<(usize, Profile)>,
     texture: Option<TextureHandle>,
     last_ms: f64,
     dirty: bool,
@@ -327,6 +329,7 @@ impl FoldApp {
             profiles,
             settings,
             selected: 0,
+            deleted_profile: None,
             texture: None,
             last_ms: 0.0,
             dirty: true,
@@ -519,8 +522,58 @@ impl FoldApp {
         }
     }
 
+    fn delete_profile(&mut self) {
+        if self.profiles.is_empty() {
+            self.status = "Профилей нет".into();
+            return;
+        }
+        let idx = self.selected.min(self.profiles.len() - 1);
+        let p = self.profiles.remove(idx);
+        self.deleted_profile = Some((idx, p));
+        self.selected = if self.profiles.is_empty() {
+            0
+        } else {
+            idx.min(self.profiles.len() - 1)
+        };
+        self.sync_grid_text();
+        let (x1, ymid) = self
+            .profiles
+            .get(self.selected)
+            .map(|p| (p.x1, (p.y0 + p.y1) * 0.5))
+            .unwrap_or((0.0, 0.0));
+        self.xg = format!("{x1:.0}");
+        self.yg = format!("{ymid:.0}");
+        self.time_key = None;
+        self.dirty = true;
+        self.status = format!("Профиль {} удалён (F3 — вернуть)", idx + 1);
+    }
+
+    fn undelete_profile(&mut self) {
+        let Some((idx, p)) = self.deleted_profile.take() else {
+            self.status = "Нечего возвращать".into();
+            return;
+        };
+        let idx = idx.min(self.profiles.len());
+        self.profiles.insert(idx, p);
+        self.selected = idx;
+        self.sync_grid_text();
+        let p = &self.profiles[idx];
+        self.xg = format!("{:.0}", p.x1);
+        self.yg = format!("{:.0}", (p.y0 + p.y1) * 0.5);
+        self.time_key = None;
+        self.dirty = true;
+        self.status = format!("Профиль {} возвращён", idx + 1);
+    }
+
+    fn open_io(&mut self) {
+        self.io_text = serialize(&self.profiles, &self.settings);
+        self.io_error.clear();
+        self.show_io = true;
+    }
+
     fn delete_all_profiles(&mut self) {
         self.profiles.clear();
+        self.deleted_profile = None;
         self.selected = 0;
         self.xg = "0".into();
         self.yg = "0".into();
@@ -562,6 +615,7 @@ impl FoldApp {
             profiles: self.profiles.clone(),
             settings: self.settings.clone(),
             selected: self.selected,
+            deleted_profile: self.deleted_profile.clone(),
             v: self.v.clone(),
             fval: self.fval.clone(),
             quality: self.quality.clone(),
@@ -586,6 +640,7 @@ impl FoldApp {
         self.settings = settings;
         self.profiles = profiles;
         self.selected = 0;
+        self.deleted_profile = None;
         self.theme = 0;
         self.v = "1200".into();
         self.fval = "210".into();
@@ -614,6 +669,7 @@ impl FoldApp {
             self.profiles = b.profiles;
             self.settings = b.settings;
             self.selected = b.selected;
+            self.deleted_profile = b.deleted_profile;
             self.v = b.v;
             self.fval = b.fval;
             self.quality = b.quality;
@@ -1253,19 +1309,28 @@ fn clamp_grid_value(idx: usize, value: f64) -> f64 {
     value.clamp(0.0, max)
 }
 
-fn button(ui: &mut egui::Ui, view: View, rect: Rect, id: &'static str, text: &str) -> bool {
-    let mut clicked = false;
-    ui.push_id(id, |ui| {
+/// Верхняя группа-меню в стиле блокнота: кнопка + выпадающий список.
+fn menu_group<R>(
+    ui: &mut egui::Ui,
+    view: View,
+    rect: Rect,
+    title: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let mut result = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         let b = egui::Button::new(
-            egui::RichText::new(text)
+            egui::RichText::new(title)
                 .size(view.fs(11.0))
                 .color(Color32::from_gray(25)),
         )
         .fill(Color32::from_gray(238))
-        .stroke(Stroke::new(view.scale.max(0.6), Color32::from_gray(125)));
-        clicked = ui.put(rect, b).clicked();
+        .stroke(Stroke::new(view.scale.max(0.6), Color32::from_gray(125)))
+        .min_size(rect.size());
+        let r = egui::menu::menu_custom_button(ui, b, add_contents);
+        result = r.inner;
     });
-    clicked
+    result
 }
 
 impl eframe::App for FoldApp {
@@ -1354,18 +1419,16 @@ impl eframe::App for FoldApp {
                 })
                 .collect::<Vec<_>>()
         });
-        // Delete в textual field должен удалять символ, а не строку пика.
-        let in_text_field = focused_now
-            .map(|id| FIELDS.iter().any(|f| id == egui::Id::new(*f)))
-            .unwrap_or(false);
-        // Стрелки не должны уводить профиль, пока курсор стоит в любом
-        // текстовом поле (включая окно готовой строки).
+        // Клавиши не должны срабатывать поверх ввода текста (включая IO).
         let typing = ctx.wants_keyboard_input();
         for (key, alt) in shortcuts {
             match key {
-                egui::Key::F2 => self.show_about = !self.show_about,
-                egui::Key::F3 => self.show_profiles = !self.show_profiles,
-                egui::Key::F4 => self.clear_table(),
+                // DFM ShortCut: F2 — удалить профиль, F3 — вернуть,
+                // F4 — ввести вручную, Del — удалить все, Alt+Del — стереть таблицу.
+                egui::Key::F1 => self.show_help = !self.show_help,
+                egui::Key::F2 => self.delete_profile(),
+                egui::Key::F3 => self.undelete_profile(),
+                egui::Key::F4 => self.open_io(),
                 egui::Key::F5 => self.force_recalc(),
                 egui::Key::ArrowLeft if !typing => self.prev_profile(),
                 egui::Key::ArrowRight if !typing => self.next_profile(),
@@ -1378,13 +1441,14 @@ impl eframe::App for FoldApp {
                     self.drag_start = None;
                     self.drag_cur = None;
                 }
-                egui::Key::Delete if !in_text_field => {
+                egui::Key::Delete if !typing => {
                     if alt {
                         self.clear_table();
                     } else {
-                        self.delete_last_pick();
+                        self.delete_all_profiles();
                     }
                 }
+                egui::Key::Backspace if !typing => self.delete_last_pick(),
                 _ => {}
             }
         }
@@ -1425,60 +1489,154 @@ impl eframe::App for FoldApp {
                 Stroke::new(view.scale.max(0.6), Color32::from_gray(180)),
             );
             let mb = |x: f32, w: f32| view.r(x, -MENU_H + 1.0, w, MENU_H - 2.0);
-            // Кэпшены строго из DFM: 'Структура ' с завершающим пробелом и
-            // 'Cтереть таблицу' с латинской C (как в оригинале).
-            if button(ui, view, mb(4.0, 78.0), "m_about", "Структура ") {
-                self.show_about = !self.show_about;
-            }
-            if button(ui, view, mb(86.0, 84.0), "m_profiles", "Профили") {
-                self.show_profiles = !self.show_profiles;
-            }
-            if button(ui, view, mb(174.0, 118.0), "m_clear", "Cтереть таблицу") {
-                self.clear_table();
-            }
-            if button(ui, view, mb(296.0, 62.0), "m_io", "Строка") {
-                self.io_text = serialize(&self.profiles, &self.settings);
-                self.io_error.clear();
-                self.show_io = true;
-            }
-            // Быстрые действия в свободной части верхней полосы: чаще всего
-            // нужны навигация, пересчёт и очистка, а не поход в меню.
-            if button(ui, view, mb(364.0, 56.0), "q_prev", "Назад") {
-                self.prev_profile();
-            }
-            if button(ui, view, mb(426.0, 56.0), "q_next", "Далее") {
-                self.next_profile();
-            }
-            if button(ui, view, mb(488.0, 80.0), "q_build", "Построить") {
-                self.force_recalc();
-            }
-            if button(ui, view, mb(574.0, 88.0), "q_del_all", "Удалить всё") {
-                self.delete_all_profiles();
-            }
-            if button(ui, view, mb(666.0, 62.0), "q_pick_del", "Пик −") {
-                self.delete_last_pick();
-            }
-            if button(ui, view, mb(732.0, 60.0), "q_io", "Ввести") {
-                self.io_text = serialize(&self.profiles, &self.settings);
-                self.io_error.clear();
-                self.show_io = true;
-            }
-            let tut_label = if self.show_tutorial {
-                "Стоп"
+            // Группы-меню в стиле блокнота: меньше кнопок, реже очистка и
+            // навигация спрятаны в понятные выпадающие списки.
+            menu_group(ui, view, mb(4.0, 90.0), "Профили", |ui| {
+                if ui
+                    .add_enabled(self.selected > 0, egui::Button::new("Назад"))
+                    .clicked()
+                {
+                    self.prev_profile();
+                    ui.close_menu();
+                }
+                if ui
+                    .add_enabled(
+                        self.selected + 1 < self.profiles.len(),
+                        egui::Button::new("Далее"),
+                    )
+                    .clicked()
+                {
+                    self.next_profile();
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        !self.profiles.is_empty(),
+                        egui::Button::new("Удалить профиль     F2"),
+                    )
+                    .clicked()
+                {
+                    self.delete_profile();
+                    ui.close_menu();
+                }
+                if ui
+                    .add_enabled(
+                        self.deleted_profile.is_some(),
+                        egui::Button::new("Вернуть профиль     F3"),
+                    )
+                    .clicked()
+                {
+                    self.undelete_profile();
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui
+                    .button("Ввести вручную / строка…     F4")
+                    .clicked()
+                {
+                    self.open_io();
+                    ui.close_menu();
+                }
+                if ui
+                    .add_enabled(
+                        !self.profiles.is_empty(),
+                        egui::Button::new("Удалить все профили     Del"),
+                    )
+                    .clicked()
+                {
+                    self.delete_all_profiles();
+                    ui.close_menu();
+                }
+            });
+
+            let has_picks = self
+                .profiles
+                .get(self.selected)
+                .map(|p| !p.picks.is_empty())
+                .unwrap_or(false);
+            menu_group(ui, view, mb(100.0, 90.0), "Таблица", |ui| {
+                if ui
+                    .add_enabled(
+                        has_picks,
+                        egui::Button::new("Стереть таблицу     Alt+Del"),
+                    )
+                    .clicked()
+                {
+                    self.clear_table();
+                    ui.close_menu();
+                }
+                if ui
+                    .add_enabled(
+                        has_picks,
+                        egui::Button::new("Удалить последний пик     Backspace"),
+                    )
+                    .clicked()
+                {
+                    self.delete_last_pick();
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button("Пересчитать всё     F5").clicked() {
+                    self.force_recalc();
+                    ui.close_menu();
+                }
+            });
+
+            menu_group(ui, view, mb(196.0, 68.0), "Вид", |ui| {
+                for (i, name) in MAP_THEME_NAMES.iter().enumerate() {
+                    let selected = self.theme == i;
+                    let label = format!("{} {}", if selected { "[x]" } else { "[ ]" }, name);
+                    if ui.selectable_label(selected, label).clicked() {
+                        self.theme = i;
+                        self.dirty = true;
+                        self.status = format!("Палитра: {name}");
+                        ui.close_menu();
+                    }
+                }
+                ui.separator();
+                let label = format!(
+                    "{} Обучение",
+                    if self.show_tutorial { "[x]" } else { "[ ]" }
+                );
+                if ui
+                    .selectable_label(self.show_tutorial, label)
+                    .clicked()
+                {
+                    self.toggle_tutorial(ui.ctx());
+                    ui.close_menu();
+                }
+            });
+
+            menu_group(ui, view, mb(270.0, 86.0), "Справка", |ui| {
+                if ui.button("Справка     F1").clicked() {
+                    self.show_help = !self.show_help;
+                    ui.close_menu();
+                }
+                if ui.button("О программе").clicked() {
+                    self.show_about = !self.show_about;
+                    ui.close_menu();
+                }
+            });
+
+            let prof_no = if self.profiles.is_empty() {
+                0
             } else {
-                "Обучение"
+                self.selected + 1
             };
-            if button(ui, view, mb(796.0, 64.0), "q_tutorial", tut_label) {
-                self.toggle_tutorial(ui.ctx());
-            }
-            if button(ui, view, mb(860.0, 60.0), "m_theme", "Цвет") {
-                self.theme = (self.theme + 1) % MAP_THEME_COUNT;
-                self.dirty = true;
-                self.status = format!("Палитра: {}", MAP_THEME_NAMES[self.theme]);
-            }
-            if button(ui, view, mb(924.0, 88.0), "m_help", "Справка") {
-                self.show_help = !self.show_help;
-            }
+            let top_info = format!(
+                "Профиль {}/{} · {}",
+                prof_no,
+                self.profiles.len(),
+                MAP_THEME_NAMES[self.theme]
+            );
+            ui.painter().text(
+                view.p(CW - 6.0, -10.0),
+                Align2::RIGHT_CENTER,
+                top_info,
+                FontId::proportional(view.fs(10.0)),
+                Color32::from_gray(80),
+            );
 
             let theme = self.theme;
 
@@ -2137,18 +2295,17 @@ impl eframe::App for FoldApp {
                         ui.label("Профиль задаётся перетаскиванием мыши по карте.");
                         ui.label("Пик на временном разрезе ставится кликом мыши.");
                         ui.label("Крестик в таблице удаляет одну строку.");
-                        ui.label("Структура — о программе, Профили — навигация.");
-                        ui.label("Строка — экспорт/импорт готовой строки данных.");
-                        ui.label("Цвет — переключение палитры карты и легенды.");
+                        ui.label("Верхние группы: Профили, Таблица, Вид, Справка.");
+                        ui.label("Профили: навигация, удалить/вернуть, ввести, удалить все.");
+                        ui.label("Таблица: стереть/удалить пик, пересчитать.");
+                        ui.label("Вид: палитра и обучение; Справка: помощь и «О программе».");
                         ui.separator();
                         ui.label(
                             "Tab / Shift+Tab — переход между полями ввода, Enter — применить.",
                         );
-                        ui.label("F5 — пересчитать; ←/→ — профиль; Esc — закрыть окна.");
-                        ui.label("Delete — удалить последний пик, Alt+Delete — очистить таблицу.");
-                        ui.label(
-                            "Сверху: Назад/Далее/Построить/Удалить всё/Пик −/Ввести/Обучение.",
-                        );
+                        ui.label("F1 — справка; F2 — удалить профиль; F3 — вернуть; F4 — строка.");
+                        ui.label("F5 — пересчитать; стрелки — профиль; Esc — закрыть окна.");
+                        ui.label("Del — удалить все профили; Alt+Del — стереть таблицу; Backspace — последний пик.");
                         ui.label("Обучение само заполняет демо-данные и показывает курсором шаги.");
                         ui.label("Оригинал — забытый эксперимент. Лицензий и обещаний нет.");
                     });
@@ -2199,6 +2356,7 @@ impl eframe::App for FoldApp {
                                         self.profiles = profiles;
                                         self.settings = settings;
                                         self.selected = 0;
+                                        self.deleted_profile = None;
                                         self.xg = grid.get(2).cloned().unwrap_or_default();
                                         self.yg = grid.get(1).cloned().unwrap_or_default();
                                         self.grid_text = grid;

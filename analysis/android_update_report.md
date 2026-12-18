@@ -12,7 +12,7 @@ CI собирал `assembleDebug`. Debug-подпись Gradle создаётс�
 * `android/app/fold-release.jks` — постоянный key store (alias `fold`, RSA-2048),
   используется и для `debug`, и для `release` сборок.
 * `android/app/build.gradle` берёт `versionName`/`versionCode` из env:
-  `v0.10.10` → `0.10.10` / `10010` (`major*100000 + minor*1000 + patch`).
+  `v0.10.11` → `0.10.11` / `10011` (`major*100000 + minor*1000 + patch`).
 * Workflow Android job считает эти значения из `GITHUB_REF_NAME`, собирает
   `assembleRelease` и публикует `app-release.apk` как `fold-android-universal.apk`.
 * Кнопка **Обновить** открывает `.../releases/latest`; обычный тап по APK теперь
